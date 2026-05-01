@@ -1,0 +1,29 @@
+<?php
+// ─── Base de datos ─────────────────────────────────────────────────────────
+define('DB_HOST', 'localhost');
+define('DB_NAME', 'pxe_manager');
+define('DB_USER', 'pxe_user');
+define('DB_PASS', 'tu_contraseña');
+
+// ─── Rutas del servidor ────────────────────────────────────────────────────
+define('PXE_BASE_DIR',    '/srv/pxe');
+define('TFTP_DIR',        '/srv/pxe/tftpboot');
+define('PXELINUX_CFG',    TFTP_DIR . '/ipxe/lives.ipxe');
+define('PXE_HTTP',        'http://192.168.1.1');
+define('NFS_SERVER_IP',   '192.168.1.1');
+
+// ─── Subida de ficheros ────────────────────────────────────────────────────
+define('MAX_UPLOAD_SIZE', 10 * 1024 * 1024 * 1024); // 10 GB
+define('UPLOAD_TMP_DIR',  TFTP_DIR . '/uploads_tmp');
+
+// ─── Sesión ────────────────────────────────────────────────────────────────
+define('SESSION_LIFETIME', 3600); // 1 hora
+
+// ─── Ficheros requeridos por sistema ──────────────────────────────────────
+define('REQUIRED_FILES', ['squashfs.img', 'vmlinuz', 'initrd.img']);
+
+// ─── Autenticació d'usuaris (sistema compartit) ────────────────────────────
+define('AUTH_HOST', 'users.local.net');
+define('AUTH_DB',   'ip');
+define('AUTH_USER', 'pxe_user');
+define('AUTH_PASS', 'tu_contraseña');

@@ -1,0 +1,34 @@
+# ─── Seguridad general ────────────────────────────────────────────────────────
+Options -Indexes
+#ServerTokens Prod
+
+# Proteger ficheros de configuración
+<FilesMatch "\.(sql|md|log)$">
+    Order allow,deny
+    Deny from all
+</FilesMatch>
+
+# Proteger directorio config e includes
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^config/  - [F,L]
+    RewriteRule ^includes/ - [F,L]
+    RewriteRule ^uploads_tmp/ - [F,L]
+</IfModule>
+
+# Cabeceras de seguridad
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "DENY"
+    Header always set X-XSS-Protection "1; mode=block"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>
+
+# Límite de subida (ajustar también en php.ini)
+<IfModule mod_php.c>
+    php_value upload_max_filesize 10G
+    php_value post_max_size 10G
+    php_value max_execution_time 3600
+    php_value max_input_time 3600
+    php_value memory_limit 256M
+</IfModule>

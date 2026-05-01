@@ -1,0 +1,181 @@
+#!ipxe
+set server_ip 192.168.252.244
+console --picture ../imgs/fondo.png
+
+menu Lives IES THOS I CODINA
+item --gap -- -------- Lives DAW --------
+item m8daw Live Examen M8 Daw
+item daw2 Live Examen M6 Daw2
+item --gap -- -------- Lives SMX --------
+item debM7 Examen M7 SMX2
+item deblxc Examen M7 DHCP SMX2
+item m8tarda Live Examen M8 SMX TARDA
+item m8m14_2526 Live Examen M14 Mati
+item vbox Live amb Mini Windows 10
+item M2Examen Live Examen M2 SMX amb Mini Windows 10
+
+# lubuntu sabores
+#item --gap -- -------- Lubuntu varios Sabores --------
+#item 22wth2 Lubuntu 22 sabor Workbench TH2
+#item 22pt Lubuntu 22 sabor Packet Tracer
+item --gap -- -------- Fedora Live --------
+item live41 Live Examen Fedora 41
+item manel41 Nel
+item teresa Entorno PHP + Visual Studio Code
+item crespo Entorno PYTON
+item base43 Arrancar sin Disco con Fedora 43
+item 2base43 Arrancar sin Disco con Fedora 43-2
+
+#item --gap -- -------- Live Jornada Solidaria --------
+#item jsolidaria Live Jornada Solidaria
+#item --gap -- 
+item volver Menu Principal
+
+item poweroff
+choose --timeout 20000 --default volver target && goto ${target} || goto menu
+
+:volver
+chain ../default.ipxe
+boot
+
+:2base43
+set squashfs_name squashfs.2base43.img
+goto fedoraLive43
+
+:base43
+set squashfs_name squashfs.3base43.img
+goto fedoraLive43
+
+:teresa
+set squashfs_name squashfs.teresa.img
+goto fedoraLive43
+
+:crespo
+set squashfs_name squashfs.crespo4.img
+goto fedoraLive43
+
+:manel41
+set squashfs_name squashfs.nel.img
+goto fedoraLive41
+
+:live41
+set squashfs_name squashfs.img
+goto fedoraLive41
+
+:fedoraLive43
+set ver live43
+set tft_path ../fedora
+set http_path fedora
+kernel ${tft_path}/${ver}/vmlinuz
+initrd ${tft_path}/${ver}/initrd.img
+imgargs vmlinuz initrd=initrd.img root=live:http://${server_ip}/${http_path}/${ver}/${squashfs_name}
+boot || read void
+
+:fedoraLive41
+set ver live41
+set tft_path ../fedora
+set http_path fedora
+kernel ${tft_path}/${ver}/vmlinuz
+initrd ${tft_path}/${ver}/initrd.img
+imgargs vmlinuz initrd=initrd.img root=live:http://${server_ip}/${http_path}/${ver}/${squashfs_name}
+boot || read void
+
+:m8m14_2526
+set nfs_path /images/nfs_ssoo/lives/smx/m8/m8m14_2526/
+set tft_path ../lives/m8m14_2526
+kernel ${tft_path}/vmlinuz || read void
+initrd ${tft_path}/initrd.gz || read void
+imgargs vmlinuz initrd=initrd.gz root=/dev/nfs boot=casper netboot=nfs nfsroot=${server_ip}:${nfs_path} ip=dhcp locale=ca_ES bootkbd=es console-setup/layoutcode=es splash quiet -- || read void
+boot || read void
+
+:m8tarda
+set nfs_path /images/nfs_ssoo/lives/smx/m8/SMX_M8_TARDA/
+set tft_path ../lives/SMX_M8_TARDA
+kernel ${tft_path}/vmlinuz || read void
+initrd ${tft_path}/initrd.gz || read void
+imgargs vmlinuz initrd=initrd.gz root=/dev/nfs boot=casper netboot=nfs nfsroot=${server_ip}:${nfs_path} ip=dhcp locale=ca_ES bootkbd=es console-setup/layoutcode=es splash quiet -- || read void
+boot || read void
+
+:m8daw
+set nfs_path /images/nfs_ssoo/lives/das/m8daw/dasm8/
+set tft_path ../lives/dasm8
+kernel ${tft_path}/vmlinuz || read void
+initrd ${tft_path}/initrd.gz || read void
+imgargs vmlinuz initrd=initrd.gz root=/dev/nfs boot=casper netboot=nfs nfsroot=${server_ip}:${nfs_path} ip=dhcp locale=ca_ES bootkbd=es console-setup/layoutcode=es splash quiet -- || read void
+boot || read void
+
+:22wth2
+set nfs_path /images/nfs_ssoo/lives/22wth2/
+set tft_path ../lives/22wth2
+kernel ${tft_path}/vmlinuz || read void
+initrd ${tft_path}/initrd.gz || read void
+imgargs vmlinuz initrd=initrd.gz root=/dev/nfs boot=casper netboot=nfs nfsroot=${server_ip}:${nfs_path} ip=dhcp locale=ca_ES bootkbd=es console-setup/layoutcode=es splash quiet -- || read void
+boot || read void
+
+:22pt
+set nfs_path /images/nfs_ssoo/lives/22pt/
+set tft_path ../lives/22pt
+kernel ${tft_path}/vmlinuz || read void
+initrd ${tft_path}/initrd.gz || read void
+imgargs vmlinuz initrd=initrd.gz root=/dev/nfs boot=casper netboot=nfs nfsroot=${server_ip}:${nfs_path} ip=dhcp locale=ca_ES bootkbd=es console-setup/layoutcode=es splash quiet -- || read void
+boot || read void
+
+:debM7
+set nfs_path /images/nfs_ssoo/debian/m7
+set tft_path ../debian/12
+kernel ${tft_path}/vmlinuz || read void
+initrd ${tft_path}/initrd.img || read void
+imgargs vmlinuz initrd=initrd.img root=/dev/nfs boot=live netboot=nfs nfsroot=${server_ip}:${nfs_path} ip=dhcp locale=ca_ES bootkbd=es console-setup/layoutcode=es splash quiet -- || read void
+boot || read void
+
+:deblxc
+set nfs_path /images/nfs_ssoo/debian/lxc
+set tft_path ../debian/12
+kernel ${tft_path}/vmlinuz || read void
+initrd ${tft_path}/initrd.img || read void
+imgargs vmlinuz initrd=initrd.img root=/dev/nfs boot=live netboot=nfs nfsroot=${server_ip}:${nfs_path} ip=dhcp locale=ca_ES bootkbd=es console-setup/layoutcode=es splash quiet -- || read void
+boot || read void
+
+:daw2
+set nfs_path /images/nfs_ssoo/debian/daw2
+set tft_path ../debian/daw2
+kernel ${tft_path}/vmlinuz || read void
+initrd ${tft_path}/initrd.img || read void
+imgargs vmlinuz initrd=initrd.img root=/dev/nfs boot=live netboot=nfs nfsroot=${server_ip}:${nfs_path} ip=dhcp locale=ca_ES bootkbd=es console-setup/layoutcode=es splash quiet -- || read void
+boot || read void
+
+:vbox
+set nfs_path /images/nfs_ssoo/lives/smx/m2/vbox
+set tft_path ../lives/vbox
+kernel ${tft_path}/vmlinuz || read void
+initrd ${tft_path}/initrd.gz || read void
+imgargs vmlinuz initrd=initrd.gz root=/dev/nfs boot=casper netboot=nfs nfsroot=${server_ip}:${nfs_path} ip=dhcp locale=ca_ES bootkbd=es console-setup/layoutcode=es splash quiet -- || read void
+boot || read void
+
+:M2Examen
+set nfs_path /images/nfs_ssoo/lives/M2_Examen_Windows
+set tft_path ../lives/M2_Examen_Windows
+kernel ${tft_path}/vmlinuz || read void
+initrd ${tft_path}/initrd.gz || read void
+imgargs vmlinuz initrd=initrd.gz root=/dev/nfs boot=casper netboot=nfs nfsroot=${server_ip}:${nfs_path} ip=dhcp locale=ca_ES bootkbd=es console-setup/layoutcode=es splash quiet -- || read void
+boot || read void
+
+
+:jsolidaria
+set nfs_path /images/nfs_ssoo/lives/jsolidaria/
+set tft_path ../lives/jsolidaria
+kernel ${tft_path}/vmlinuz || read void
+initrd ${tft_path}/initrd.gz || read void
+imgargs vmlinuz initrd=initrd.gz root=/dev/nfs boot=casper netboot=nfs nfsroot=${server_ip}:${nfs_path} ip=dhcp locale=ca_ES bootkbd=es console-setup/layoutcode=es splash quiet -- || read void
+boot || read void
+
+:winlive
+sanboot --no-describe -k http://${server_ip}/win/hirensThico.iso
+boot
+
+:poweroff
+poweroff
+
+:back
+exit
+
