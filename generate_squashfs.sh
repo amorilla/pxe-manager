@@ -1,23 +1,40 @@
 #!/bin/bash
-# Genera squashfs.img per PXE des d'un disc físic o VDI (Fedora o Ubuntu)
-# Ús: ./generate_squashfs.sh <disc|vdi> [destí_pxe]
+# Genera fitxers live per PXE des d'un disc físic o VDI (Fedora o Ubuntu)
+# Ús: bash generate_lives.sh [--nfs | --squashfs] <disc|vdi> [destí_pxe]
 
-set -e
+set -euo pipefail
+
+# ─── Valors per defecte ───────────────────────────────────────────────────────
+FLAG_NFS=false
+FLAG_SQUASHFS=true
+
+# ─── flags ────────────────────────────────────────────────────────────────────
+while [[ "$1" == --* ]]; do
+    case "$1" in
+        --nfs)      FLAG_NFS=true ; FLAG_SQUASHFS=false ;;
+        --squashfs) FLAG_SQUASHFS=true ; FLAG_NFS=false ;;
+        *)          echo "Flag desconegut: $1" >&2; exit 1 ;;
+    esac
+    shift
+done
 
 # ─── Paràmetres ───────────────────────────────────────────────────────────────
 SOURCE="${1}"
-PXE_BASE_DIR="${2:-/media/antonio/pxe-lives/squash/srv/pxe}"
+PXE_BASE_DIR="${2:-./lives}"
+
 WORK_DIR="/home/antonio/squash/squashfs_build"
 MOUNT_DIR="/home/antonio/squash/mnt"
-PXE_HTTP="http://192.168.1.50"    # ← Ajustar a la IP del servidor PXE
-TFTP_DIR="/media/antonio/pxe-lives/squash/tftpboot"     # ← Ajustar al directorio TFTP
-PXELINUX_CFG="$TFTP_DIR/ipxe/lives.ipxe"
 ROOT_PART=""
 ROOT_TYPE=""
 
+ROOTFS="$PXE_BASE_DIR/rootfs"
+BOOT="$PXE_BASE_DIR/boot"
+MNT="/mnt/pxe-build"
+TMPMNT="/mnt/pxe-probe"
+
 # ─── Validacions ──────────────────────────────────────────────────────────────
 if [[ -z "$SOURCE" ]]; then
-    echo "Ús: $0 <disc|vdi> [destí_pxe]"
+    echo "Ús: bash $0 [--nfs | --squashfs] <disc|vdi> [destí_pxe]"
     exit 1
 fi
 
@@ -43,8 +60,198 @@ else
     exit 1
 fi
 
+
+if $FLAG_NFS; then
+# NFS
+
+mkdir -p "$ROOTFS" "$BOOT" "$MNT" "$TMPMNT"
+
+cleanup() {
+  set +e
+  umount -R "$MNT" 2>/dev/null
+  umount -R "$TMPMNT" 2>/dev/null
+  [[ -n "${NBD_DEV:-}" ]] && qemu-nbd --disconnect "$NBD_DEV" 2>/dev/null
+}
+trap cleanup EXIT
+
+echo "[1] Preparando dispositivo..."
+
+if [[ "$SOURCE" == *.vdi ]]; then
+  modprobe nbd max_part=16
+  qemu-nbd --connect=/dev/nbd0 "$SOURCE"
+  
+  sleep 2
+  partprobe /dev/nbd0 || true
+  
+  NBD_DEV="/dev/nbd0"
+  DEV="$NBD_DEV"
+else
+  DEV="$SOURCE"
+fi
+
+echo "[2] Activando LVM (si existe)..."
+vgscan >/dev/null 2>&1 || true
+vgchange -ay >/dev/null 2>&1 || true
+
+detect_root_partition() {
+  echo "[*] Buscando rootfs..." >&2
+
+  for p in $(lsblk -ln -o NAME "$DEV" | tail -n +2); do
+    PART="/dev/$p"
+
+    # Intento normal
+    mount -o ro "$PART" "$TMPMNT" 2>/dev/null || continue
+
+    if [[ -f "$TMPMNT/etc/os-release" ]]; then
+      echo "$PART"
+      umount "$TMPMNT"
+      return
+    fi
+
+    # Detectar si es Btrfs
+    if findmnt -n -o FSTYPE "$TMPMNT" | grep -q btrfs; then
+      echo "→ Detectado Btrfs en $PART" >&2
+
+      # Listar subvolúmenes
+      SUBVOLS=$(btrfs subvolume list "$TMPMNT" 2>/dev/null | awk '{print $NF}')
+
+      umount "$TMPMNT"
+
+      for sv in $SUBVOLS; do
+        mount -o ro,subvol="$sv" "$PART" "$TMPMNT" 2>/dev/null || continue
+
+        if [[ -f "$TMPMNT/etc/os-release" ]]; then
+          echo "$PART|$sv"
+          umount "$TMPMNT"
+          return
+        fi
+
+        umount "$TMPMNT"
+      done
+    else
+      umount "$TMPMNT"
+    fi
+  done
+
+  echo "❌ No se encontró rootfs válido" >&2
+  exit 1
+}
+
+ROOT_INFO=$(detect_root_partition)
+
+if [[ -z "$ROOT_INFO" ]]; then
+  echo "❌ ROOT_INFO vacío"
+  exit 1
+fi
+
+PART="${ROOT_INFO%%|*}"
+SUBVOL="${ROOT_INFO#*|}"
+
+echo "[3] Montando rootfs..."
+if [[ "$SUBVOL" != "$PART" ]]; then
+  mount -o ro,subvol="$SUBVOL" "$PART" "$MNT"
+else
+  mount -o ro "$PART" "$MNT"
+fi
+
+echo "[4] Copiando sistema..."
+rsync -aHAX --delete \
+  --exclude={"/dev/*","/proc/*","/sys/*","/tmp/*","/run/*","/mnt/*","/media/*","/lost+found"} \
+  "$MNT"/ "$ROOTFS"
+
+echo "[5] Limpieza..."
+rm -f "$ROOTFS/etc/fstab"
+echo "" > "$ROOTFS/etc/machine-id"
+rm -rf "$ROOTFS/var/log/"* || true
+
+echo "[6] Detectando distro..."
+if [[ -f "$ROOTFS/etc/fedora-release" ]]; then
+  DISTRO="fedora"
+elif grep -qi ubuntu "$ROOTFS/etc/os-release"; then
+  DISTRO="ubuntu"
+else
+  echo "❌ Distro no soportada"
+  exit 1
+fi
+
+echo "→ $DISTRO"
+
+echo "[7] Preparando chroot..."
+for d in dev proc sys run; do
+  mount --bind "/$d" "$ROOTFS/$d"
+done
+
+echo "[8] Instalando soporte overlay (dracut)..."
+
+mkdir -p "$ROOTFS/usr/lib/dracut/modules.d/90overlayfs"
+
+cat > "$ROOTFS/usr/lib/dracut/modules.d/90overlayfs/module-setup.sh" <<'EOF'
+#!/bin/bash
+check() { return 0; }
+depends() { echo "base"; }
+install() {
+    inst_hook pre-mount 01 "$moddir/overlay.sh"
+}
+EOF
+
+cat > "$ROOTFS/usr/lib/dracut/modules.d/90overlayfs/overlay.sh" <<'EOF'
+#!/bin/sh
+mkdir -p /run/overlay/{upper,work}
+mount -t tmpfs tmpfs /run/overlay
+mount -t overlay overlay -o lowerdir=/sysroot,upperdir=/run/overlay/upper,workdir=/run/overlay/work /sysroot
+EOF
+
+chmod +x "$ROOTFS/usr/lib/dracut/modules.d/90overlayfs/"*
+
+echo "[9] Generando initramfs..."
+
+if [[ "$DISTRO" == "fedora" ]]; then
+  chroot "$ROOTFS" bash -c '
+    K=$(ls /lib/modules | sort | tail -n1)
+    dracut -f --kver $K --add "network nfs" --add-driver "overlay" --omit "asahi ssh-client"
+    echo $K > /kernel_version
+  '
+else
+  chroot "$ROOTFS" bash -c '
+    apt-get update
+    apt-get install -y nfs-common
+    update-initramfs -u
+    K=$(ls /lib/modules | sort | tail -n1)
+    echo $K > /kernel_version
+  '
+fi
+
+KERNEL=$(cat "$ROOTFS/kernel_version")
+
+echo "[10] Copiando kernel/initramfs..."
+cp "$ROOTFS/boot/vmlinuz-$KERNEL" "$BOOT/vmlinuz"
+
+cp "$ROOTFS/boot/initramfs-$KERNEL.img" "$BOOT/initramfs.img" 2>/dev/null || \
+cp "$ROOTFS/boot/initrd.img-$KERNEL" "$BOOT/initramfs.img"
+
+echo "[11] Limpiando mounts..."
+for d in dev proc sys run; do
+  umount "$ROOTFS/$d"
+done
+
+umount "$MNT"
+
+echo ""
+echo "✓ Fitxers preparats"
+echo "  Origen       : $SOURCE_TYPE ($SOURCE)"
+echo "  Distribució  : $DISTRO" #" — $DISTRO_DESC"
+echo "  Rootfs       : $ROOTFS"
+echo "  Boot         : $BOOT"
+echo "  Kernel       : $KERNEL"
+
+exit 0
+
+
+else
+# squashfs
+
 # ─── Dependències ─────────────────────────────────────────────────────────────
-REQUIRED_CMDS="mksquashfs lsblk blkid unsquashfs" #" dracut lsinitrd"
+REQUIRED_CMDS="mksquashfs lsblk blkid unsquashfs"
 [[ "$SOURCE_TYPE" == "vdi" ]] && REQUIRED_CMDS="$REQUIRED_CMDS qemu-nbd"
 
 for cmd in $REQUIRED_CMDS; do
@@ -164,57 +371,6 @@ detect_root_partition() {
 
     echo "ERROR: No s'ha pogut trobar la partició arrel"
     exit 1
-}
-
-# ─── Funció: actualitzar menú PXE ─────────────────────────────────────────────
-update_pxe_menu() {
-    local distro="$1"
-    local kernel_ver="$2"
-
-    mkdir -p "$(dirname $PXELINUX_CFG)"
-
-    if [[ ! -f "$PXELINUX_CFG" ]]; then
-        cat > "$PXELINUX_CFG" <<EOF
-DEFAULT menu.c32
-PROMPT 0
-TIMEOUT 300
-MENU TITLE Selecciona sistema operatiu
-
-EOF
-    fi
-
-    if grep -q "^LABEL $distro$" "$PXELINUX_CFG"; then
-        sed -i "/^LABEL $distro$/,/^$/d" "$PXELINUX_CFG"
-        echo "  Entrada PXE anterior de $distro eliminada"
-    fi
-
-    if [[ "$distro" == "fedora" ]]; then
-        cat >> "$PXELINUX_CFG" <<EOF
-LABEL fedora
-  MENU LABEL Fedora Live ($kernel_ver)
-  KERNEL fedora/vmlinuz
-  APPEND initrd=fedora/initrd.img \\
-         root=live:$PXE_HTTP/fedora/squashfs.img \\
-         rd.live.image \\
-         rd.live.overlay.overlayfs \\
-         rhgb quiet
-
-EOF
-    else
-        cat >> "$PXELINUX_CFG" <<EOF
-LABEL ubuntu
-  MENU LABEL Ubuntu Live ($kernel_ver)
-  KERNEL ubuntu/vmlinuz
-  APPEND initrd=ubuntu/initrd.img \\
-         boot=casper \\
-         netboot=url \\
-         url=$PXE_HTTP/ubuntu/squashfs.img \\
-         quiet splash
-
-EOF
-    fi
-
-    echo "  Menú PXE actualitzat: $PXELINUX_CFG"
 }
 
 # ─── Preparar entorn ──────────────────────────────────────────────────────────
@@ -473,14 +629,15 @@ cp "$OUTPUT"                   "$PXE_DIR/squashfs.img"
 cp "$WORK_DIR/boot/vmlinuz"    "$PXE_DIR/vmlinuz"
 cp "$WORK_DIR/boot/initrd.img" "$PXE_DIR/initrd.img"
 
-update_pxe_menu "$DISTRO" "$KERNEL_VERSION"
 
 echo ""
-echo "✓ Desplegament completat a $PXE_DIR"
+echo "✓ Fitxers preparats"
 echo "  Origen       : $SOURCE_TYPE ($SOURCE)"
 echo "  Distribució  : $DISTRO — $DISTRO_DESC"
 echo "  squashfs.img : $(du -h $PXE_DIR/squashfs.img | cut -f1)"
 echo "  vmlinuz      : $(du -h $PXE_DIR/vmlinuz | cut -f1)"
 echo "  initrd.img   : $(du -h $PXE_DIR/initrd.img | cut -f1)"
 echo "  Kernel       : $KERNEL_VERSION"
-echo "  Menú PXE     : $PXELINUX_CFG"
+
+fi
+

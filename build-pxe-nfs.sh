@@ -1,23 +1,19 @@
-#!/usr/bin/env bash
+#!/bin/bash
 set -euo pipefail
 
-INPUT="${1:-}"
-NAME="${2:-}"
+SOURCE="${1}"
+PXE_BASE_DIR="${2:-./lives}"
 
-BASE="/media/antonio/pxe-lives/srv/pxe"
-ROOTFS="$BASE/$NAME/rootfs"
-BOOT="$BASE/$NAME/boot"
-MENU="$BASE/lives.ipxe"
-
+ROOTFS="$PXE_BASE_DIR/rootfs"
+BOOT="$PXE_BASE_DIR/boot"
 MNT="/mnt/pxe-build"
 TMPMNT="/mnt/pxe-probe"
 
-SERVER="192.168.1.50"   # ⚠️ CAMBIAR
-
-if [[ -z "$INPUT" || -z "$NAME" ]]; then
-  echo "Uso: $0 <dispositivo|imagen.vdi> <nombre>"
-  exit 1
+if [[ -z "$SOURCE" ]]; then
+    echo "Ús: bash $0 [--nfs | --squashfs] <disc|vdi> [destí_pxe]"
+    exit 1
 fi
+
 
 mkdir -p "$ROOTFS" "$BOOT" "$MNT" "$TMPMNT"
 
@@ -31,9 +27,9 @@ trap cleanup EXIT
 
 echo "[1] Preparando dispositivo..."
 
-if [[ "$INPUT" == *.vdi ]]; then
+if [[ "$SOURCE" == *.vdi ]]; then
   modprobe nbd max_part=16
-  qemu-nbd --connect=/dev/nbd0 "$INPUT"
+  qemu-nbd --connect=/dev/nbd0 "$SOURCE"
   
   sleep 2
   partprobe /dev/nbd0 || true
@@ -41,7 +37,7 @@ if [[ "$INPUT" == *.vdi ]]; then
   NBD_DEV="/dev/nbd0"
   DEV="$NBD_DEV"
 else
-  DEV="$INPUT"
+  DEV="$SOURCE"
 fi
 
 echo "[2] Activando LVM (si existe)..."
@@ -191,17 +187,7 @@ done
 
 umount "$MNT"
 
-echo "[12] Añadiendo entrada iPXE..."
-
-cat >> "$MENU" <<EOF
-
-:$NAME
-kernel http://$SERVER/pxe/$NAME/boot/vmlinuz ip=dhcp root=nfs:$SERVER:$ROOTFS ro rd.neednet=1
-initrd http://$SERVER/pxe/$NAME/boot/initramfs.img
-boot
-EOF
-
-echo "✔ Sistema $NAME listo"
+echo "✔ Sistema listo"
 echo "→ Rootfs: $ROOTFS"
 echo "→ Boot:   $BOOT"
 

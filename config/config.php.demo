@@ -9,7 +9,7 @@ define('DB_PASS', 'tu_contraseña');
 define('PXE_BASE_DIR',    '/srv/pxe');
 define('TFTP_DIR',        '/srv/pxe/tftpboot');
 define('PXELINUX_CFG',    TFTP_DIR . '/ipxe/lives.ipxe');
-define('PXE_HTTP',        'http://192.168.1.1');
+define('PXE_HTTP',        '192.168.1.1');
 define('NFS_SERVER_IP',   '192.168.1.1');
 
 // ─── Subida de ficheros ────────────────────────────────────────────────────

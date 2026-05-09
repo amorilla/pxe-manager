@@ -15,6 +15,8 @@
 /*!40101 SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='NO_AUTO_VALUE_ON_ZERO' */;
 /*!40111 SET @OLD_SQL_NOTES=@@SQL_NOTES, SQL_NOTES=0 */;
 
+CREATE DATABASE IF NOT EXISTS pxe_manager CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE pxe_manager;
 --
 -- Table structure for table `activity_log`
 --
@@ -107,10 +109,16 @@ CREATE TABLE `users` (
 
 LOCK TABLES `users` WRITE;
 /*!40000 ALTER TABLE `users` DISABLE KEYS */;
-INSERT INTO `users` VALUES (1,'38079687J','Antonio Morillas',NULL,1,'2026-04-12 16:21:12','2026-05-01 18:13:45'),(2,'11111','Antonio Morillas','',1,'2026-04-12 16:23:04','2026-04-12 16:25:17'),(6,'1111','Antonio Morillas',NULL,0,'2026-04-12 16:25:23','2026-04-12 16:36:20');
+INSERT INTO `users` VALUES 
+(2,'11111111H','user1',NULL,0,'2026-04-12 16:23:04','2026-04-12 16:25:17'),
+(3,'22222222J','user2',NULL,0,'2026-04-12 16:25:23','2026-04-12 16:36:20');
 /*!40000 ALTER TABLE `users` ENABLE KEYS */;
 UNLOCK TABLES;
 /*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;
+
+-- ─── Primer admin (NIF en majúscules) ─────────────────────────────────────────
+UPDATE users SET is_admin = 1 WHERE username = 'TU_NIF';
+
 
 /*!40101 SET SQL_MODE=@OLD_SQL_MODE */;
 /*!40014 SET FOREIGN_KEY_CHECKS=@OLD_FOREIGN_KEY_CHECKS */;

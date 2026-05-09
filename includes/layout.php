@@ -233,7 +233,8 @@ function render_footer(): void { ?>
     <a href="systems.php">Sistemes</a>
     <a href="upload.php">Pujar</a>
     <a href="log.php">Activitat</a>
-    &mdash; PXE Manager &copy; <?= date('Y') ?>
+    &mdash; PXE Manager &copy; 2026
+    <a href="https://github.com/">Codi font</a>
 </div>
 </body>
 </html>

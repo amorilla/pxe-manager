@@ -2,9 +2,8 @@
 TODO:
 Probar a quitar configuración de www.conf i reiniciar php-fpm i httpd.
 
-Agrupar configuración en config.php
 Separar manage.pxe2.iesthosicodina.cat
-Crear git, actualizar README.md
+
 
 Interfaz web en PHP para gestionar sistemas live en un servidor PXE.
 
@@ -138,11 +137,47 @@ systemctl restart php-fpm
 </VirtualHost>
 ```
 
-#Canvis al servidor pxe2:
+### 7. Canvis al servidor pxe2:
+### firewall
+
+```
 sudo firewall-cmd --add-service=https --permanent
 sudo firewall-cmd --reload
 firewall-cmd --list-all
+```
 
+### permissos:
+Owner: www-data per a l'upload web
+Permisos: llegibles per tothom (NFS clients)
+
+```
+chown -R www-data:www-data /srv/pxe
+find /srv/pxe -type d -exec chmod 755 {} \;
+find /srv/pxe -type f -exec chmod 644 {} \;
+```
+
+### export NFS
+/etc/exports:
+
+```
+/images/nfs_ssoo *(ro,sync,no_subtree_check,no_root_squash)
+/srv/pxe         *(ro,sync,no_subtree_check,no_root_squash)
+```
+
+### Aplica canvis:
+
+```
+exportfs -ra
+exportfs -v   # verificar
+```
+
+### Comprovació des d'un client de la xarxa, muntar i comprovar
+
+```
+mount -t nfs pxe2.iesthosicodina.cat:/srv/pxe /mnt/test
+ls /mnt/test
+umount /mnt/test
+```
 
 ## Autenticación externa
 

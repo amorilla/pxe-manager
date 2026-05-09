@@ -27,96 +27,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $sys_dir = PXE_BASE_DIR . '/lives/' . $sys_name;
 
         if ($boot_type === 'nfs') {
-            // ─── Pujada NFS: ZIP que es descompacta ───────────────────────
-            if (empty($_FILES['nfs_zip']['tmp_name']) ||
-                $_FILES['nfs_zip']['error'] !== UPLOAD_ERR_OK) {
-                $errors[] = 'Cal pujar el fitxer ZIP amb el sistema NFS.';
-            } else {
-                $zip_tmp = $_FILES['nfs_zip']['tmp_name'];
-                $zip_name = $_FILES['nfs_zip']['name'];
 
-                // Verificar que és un ZIP vàlid
-                // ZipArchive::open() retorna ZipArchive::ER_OK (0) en PHP 7.4, no true
-                $zip = new ZipArchive();
-                $zip_result = $zip->open($zip_tmp);
-                if ($zip_result !== true && $zip_result !== ZipArchive::ER_OK) {
-                    $errors[] = 'El fitxer pujat no és un ZIP vàlid (codi: ' . $zip_result . ').';
-                } else {
-                    // Comprovar que conté vmlinuz i initrd (obligatoris)
-                    $has_vmlinuz = false;
-                    $has_initrd  = false;
-                    for ($i = 0; $i < $zip->numFiles; $i++) {
-                        $fname = basename($zip->getNameIndex($i));
-                        if ($fname === 'vmlinuz')   $has_vmlinuz = true;
-                        if (preg_match('/^initrd/', $fname)) $has_initrd = true;
-                    }
-                    $zip->close();
-
-                    if (!$has_vmlinuz) $errors[] = 'El ZIP no conté cap fitxer vmlinuz.';
-                    if (!$has_initrd)  $errors[] = 'El ZIP no conté cap fitxer initrd.';
-                }
-            }
-
-            if (empty($errors)) {
-                // Crear directori i descompactar
-                if (!is_dir($sys_dir)) mkdir($sys_dir, 0755, true);
-
-                $zip = new ZipArchive();
-                $zip->open($zip_tmp);  // Ja verificat abans, no cal tornar a comprovar
-
-                // Descompactar eliminant el directori arrel del ZIP si n'hi ha
-                // (per si l'usuari ha comprimit una carpeta en lloc del contingut)
-                $first_entry = $zip->getNameIndex(0);
-                $root_dir    = (substr_count(rtrim($first_entry, '/'), '/') === 0 &&
-                                substr($first_entry, -1) === '/') ? $first_entry : '';
-
-                for ($i = 0; $i < $zip->numFiles; $i++) {
-                    $entry = $zip->getNameIndex($i);
-                    // Saltar el directori arrel si existeix
-                    $rel = $root_dir ? substr($entry, strlen($root_dir)) : $entry;
-                    if ($rel === '' || $rel === false) continue;
-
-                    $dest = $sys_dir . '/' . $rel;
-                    if (substr($entry, -1) === '/') {
-                        if (!is_dir($dest)) mkdir($dest, 0755, true);
-                    } else {
-                        if (!is_dir(dirname($dest))) mkdir(dirname($dest), 0755, true);
-                        file_put_contents($dest, $zip->getFromIndex($i));
-                    }
-                }
-                $zip->close();
-
-                // Buscar vmlinuz i initrd descompactats per copiar-los a l'arrel
-                // (el PXE necessita vmlinuz i initrd.img a l'arrel del directori)
-                $found_vmlinuz = '';
-                $found_initrd  = '';
-                try {
-                    $rii = new RecursiveIteratorIterator(
-                        new RecursiveDirectoryIterator($sys_dir, FilesystemIterator::SKIP_DOTS),
-                        RecursiveIteratorIterator::SELF_FIRST,
-                        RecursiveIteratorIterator::CATCH_GET_CHILD
-                    );
-                    foreach ($rii as $f) {
-                        if (!$f->isFile()) continue;
-                        if ($f->getFilename() === 'vmlinuz' && $found_vmlinuz === '') {
-                            $found_vmlinuz = $f->getPathname();
-                        }
-                        if (preg_match('/^initrd/', $f->getFilename()) && $found_initrd === '') {
-                            $found_initrd = $f->getPathname();
-                        }
-                    }
-                } catch (Exception $e) {
-                    // Ignorar errors de permisos en fitxers individuals
-                }
-
-                // Si vmlinuz/initrd no estan a l'arrel, copiar-los
-                if ($found_vmlinuz && $found_vmlinuz !== $sys_dir . '/vmlinuz') {
-                    copy($found_vmlinuz, $sys_dir . '/vmlinuz');
-                }
-                if ($found_initrd && $found_initrd !== $sys_dir . '/initrd.img') {
-                    copy($found_initrd, $sys_dir . '/initrd.img');
-                }
-            }
+			if (empty($_FILES['nfs_tar']['tmp_name']) ||
+			    $_FILES['nfs_tar']['error'] !== UPLOAD_ERR_OK) {
+			    $errors[] = 'Cal pujar el fitxer tar.gz amb el sistema NFS.';
+			} else {
+			    $tar_tmp = $_FILES['nfs_tar']['tmp_name'];
+			
+			    // ── Anàlisi prèvia sense extreure ────────────────────────────────
+			    $tar_info = analyze_nfs_tar($tar_tmp);
+			
+			    if (!$tar_info['ok']) {
+			        // Afegir tots els errors de validació d'estructura
+			        foreach ($tar_info['errors'] as $e) $errors[] = $e;
+			    }
+			}
+			
+			if (empty($errors)) {
+			    if (!is_dir($sys_dir)) mkdir($sys_dir, 0755, true);
+			
+			    // ── Extracció amb el strip detectat automàticament ────────────────
+			    $extract_out = [];
+			    $extract_ret = 0;
+				if (empty($errors)) {
+				    $extraction = extract_nfs_tar($tar_tmp, $sys_dir, $tar_info['strip']);
+				
+				    if (!$extraction['ok']) {
+				        $errors[] = 'Error en l\'extracció: ' . $extraction['output'];
+				        // Netejar directori parcial si s'ha creat
+				        if (is_dir($sys_dir)) {
+				            rmdir($sys_dir);
+				        }
+				    }
+				}
+			}
 
         } else {
             // ─── Pujada squashfs: tres fitxers individuals ─────────────────
@@ -143,6 +87,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     // ─── Desar a BD i regenerar menú ──────────────────────────────────────
     if (empty($errors)) {
+
         $params = $boot_params ?: default_boot_params($distro, $sys_name, $boot_type);
         $user   = current_user();
 
@@ -223,7 +168,7 @@ render_header('Pujar fitxers', 'upload');
                                id="bt-nfs"
                                <?= ($_POST['boot_type'] ?? '') === 'nfs' ? 'checked' : '' ?>
                                style="width:auto;">
-                        <strong>NFS</strong> <span style="color:#666;">(carpeta completa via ZIP)</span>
+                        <strong>NFS</strong> <span style="color:#666;">(fitxer tar.gz)</span>
                     </label>
                 </div>
             </div>
@@ -276,72 +221,33 @@ render_header('Pujar fitxers', 'upload');
                 <?php endforeach; ?>
             </div>
 
-            <!-- Zona NFS -->
-            <div id="zona-nfs" style="display:none;">
-                <div class="alerta alerta-info" style="margin-bottom:10px;">
-                    El servidor descompactar&agrave; el ZIP a
-                    <span class="mono"><?= h(PXE_BASE_DIR."/lives") ?>/<span id="info-nom-nfs">{nom}</span>/</span><br>
-                    <strong>Estructura esperada:</strong>
-                    <span class="mono" style="font-size:11px;">
-                        boot/, casper/squashfs-root/, .disk/, EFI/, vmlinuz, initrd.gz
-                    </span>
-                </div>
-
-                <!-- Selector de mode NFS -->
-                <div class="fila">
-                    <label class="etiqueta">Mode de pujada</label>
-                    <div style="display:flex;gap:14px;margin-top:4px;">
-                        <label style="font-family:arial;font-size:13px;display:flex;align-items:center;gap:5px;cursor:pointer;">
-                            <input type="radio" name="nfs_mode" value="folder" id="nfs-mode-folder" checked style="width:auto;">
-                            <strong>Carpeta</strong> <span style="color:#666;">(el navegador compacta en ZIP)</span>
-                        </label>
-                        <label style="font-family:arial;font-size:13px;display:flex;align-items:center;gap:5px;cursor:pointer;">
-                            <input type="radio" name="nfs_mode" value="zip" id="nfs-mode-zip" style="width:auto;">
-                            <strong>ZIP ja preparat</strong> <span style="color:#666;">(pujada directa)</span>
-                        </label>
-                    </div>
-                </div>
-
-                <!-- Opció A: seleccionar carpeta -->
-                <div id="nfs-zona-folder" class="fila">
-                    <label class="etiqueta">Carpeta del sistema live</label>
-                    <div class="drop-zona" id="drop-nfs-folder"
-                         onclick="document.getElementById('folder-input').click()">
-                        <div id="drop-nfs-folder-text">
-                            &#8681; Arrossega la carpeta aqu&iacute; o fes clic per seleccionar-la<br>
-                            <small style="color:#6699cc;">El navegador la compactar&agrave; autom&agrave;ticament en ZIP</small>
-                        </div>
-                        <div class="drop-nombre" id="drop-nfs-folder-name"></div>
-                    </div>
-                    <input type="file" id="folder-input" webkitdirectory multiple style="display:none;">
-                </div>
-
-                <!-- Opció B: pujar ZIP directament -->
-                <div id="nfs-zona-zip" class="fila" style="display:none;">
-                    <label class="etiqueta">ZIP ja preparat</label>
-                    <div class="drop-zona" id="drop-nfs-zip"
-                         onclick="document.getElementById('zip-direct-input').click()">
-                        <div id="drop-nfs-zip-text">
-                            &#8681; Arrossega el fitxer .zip aqu&iacute; o fes clic per seleccionar-lo<br>
-                            <small style="color:#6699cc;">S'envia directament sense processar al navegador</small>
-                        </div>
-                        <div class="drop-nombre" id="drop-nfs-zip-name"></div>
-                    </div>
-                    <input type="file" id="zip-direct-input" accept=".zip" style="display:none;">
-                </div>
-
-                <!-- Input ocult que sempre rep el ZIP final (generat o directe) -->
-                <input type="file" id="nfs_zip_input" name="nfs_zip" style="display:none;" accept=".zip">
-
-                <!-- Progrés compactació (només mode carpeta) -->
-                <div id="zip-progress-area" style="display:none;margin-top:8px;">
-                    <div class="etiqueta">Compactant en ZIP...</div>
-                    <div class="prog-wrap">
-                        <div class="prog-barra" id="zip-prog-barra" style="width:0%">0%</div>
-                    </div>
-                    <div id="zip-status" style="font-family:arial;font-size:11px;color:#336699;margin-top:3px;"></div>
-                </div>
-            </div>
+			<!-- Zona NFS -->
+			<div id="zona-nfs" style="display:none;">
+			    <div class="alerta alerta-info" style="margin-bottom:10px;">
+			        El servidor descomprimir&agrave; el tar.gz a
+			        <span class="mono"><?= h(PXE_BASE_DIR."/lives") ?>/<span id="info-nom-nfs">{nom}</span>/</span><br>
+			        <strong>Estructura esperada dins el tar.gz:</strong><br>
+			        <span class="mono" style="font-size:11px;">
+			            boot/vmlinuz &nbsp;&nbsp; boot/initrd.img &nbsp;&nbsp; rootfs/&hellip;
+			        </span>
+			    </div>
+			
+			    <div class="fila">
+			        <label class="etiqueta">Fitxer tar.gz del sistema live</label>
+			        <div class="drop-zona" id="drop-nfs-tar"
+			             onclick="document.getElementById('tar-direct-input').click()">
+			            <div id="drop-nfs-tar-text">
+			                &#8681; Arrossega el fitxer .tar.gz aqu&iacute; o fes clic per seleccionar-lo<br>
+			                <small style="color:#6699cc;">Estructura: boot/ i rootfs/</small>
+			            </div>
+			            <div class="drop-nombre" id="drop-nfs-tar-name"></div>
+			        </div>
+			        <input type="file" id="tar-direct-input" accept=".gz,.tar.gz" style="display:none;">
+			    </div>
+			
+			    <!-- Input que rep el fitxer i s'envia amb el formulari -->
+			    <input type="file" id="nfs_tar_input" name="nfs_tar" style="display:none;">
+			</div>
 
             <hr style="border:none;border-top:1px solid #aabbcc;margin:12px 0;">
 
@@ -362,9 +268,6 @@ render_header('Pujar fitxers', 'upload');
 
 </div>
 </form>
-
-<!-- JSZip per compactar la carpeta al navegador -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 
 <script>
 // ─── Drag & Drop per squashfs ───────────────────────────────────────────────
@@ -399,7 +302,7 @@ function updateBootType() {
     document.getElementById('zona-squashfs').style.display = isNfs ? 'none' : 'block';
     document.getElementById('zona-nfs').style.display      = isNfs ? 'block' : 'none';
     document.getElementById('fitxers-titol').textContent   = isNfs
-        ? 'Carpeta del sistema NFS'
+        ? 'Fitxer tar del sistema NFS'
         : 'Fitxers del sistema SquashFS';
 
     // Gestionar required dels inputs
@@ -407,11 +310,21 @@ function updateBootType() {
         const el = document.getElementById('file-' + k);
         if (el) el.required = !isNfs;
     });
-    const zipEl = document.getElementById('nfs_zip_input');
-    if (zipEl) zipEl.required = isNfs;
+    const tarEl = document.getElementById('nfs_tar_input');
+    if (tarEl) tarEl.required = isNfs;
 
     updateBootParamsHint();
 }
+
+// ─── Inicialitzar nom si ve d'un POST amb errors ─────────────────────────
+(function() {
+    const nom = document.getElementById('sys_name').value.trim();
+    if (nom) {
+        document.getElementById('info-nom').textContent = nom;
+        const nfsNom = document.getElementById('info-nom-nfs');
+        if (nfsNom) nfsNom.textContent = nom;
+    }
+})();
 
 document.getElementById('bt-squashfs').addEventListener('change', updateBootType);
 document.getElementById('bt-nfs').addEventListener('change', updateBootType);
@@ -465,142 +378,67 @@ document.getElementById('sys_name').addEventListener('input', function() {
         timerName = setTimeout(() => checkField('name', this.value.trim(), 'check-name'), 400);
 });
 
-// ─── Selector de mode NFS (carpeta / ZIP directe) ──────────────────────────
-document.getElementById('nfs-mode-folder').addEventListener('change', updateNfsMode);
-document.getElementById('nfs-mode-zip').addEventListener('change', updateNfsMode);
+// ─── Drag & Drop zona NFS tar ──────────────────────────────────────────
+const dropNfsTar   = document.getElementById('drop-nfs-tar');
+const tarDirectInput = document.getElementById('tar-direct-input');
 
-function updateNfsMode() {
-    const isZipMode = document.getElementById('nfs-mode-zip').checked;
-    document.getElementById('nfs-zona-folder').style.display = isZipMode ? 'none'  : 'block';
-    document.getElementById('nfs-zona-zip').style.display    = isZipMode ? 'block' : 'none';
-    document.getElementById('zip-progress-area').style.display = 'none';
-    // Netejar selecció anterior
-    document.getElementById('nfs_zip_input').value = '';
-    document.getElementById('drop-nfs-folder-name').textContent = '';
-    document.getElementById('drop-nfs-folder').classList.remove('fichero-ok');
-    document.getElementById('drop-nfs-zip-name').textContent = '';
-    document.getElementById('drop-nfs-zip').classList.remove('fichero-ok');
-}
-
-// ─── Opció A: seleccionar carpeta i compactar en ZIP ───────────────────────
-const folderInput = document.getElementById('folder-input');
-const dropNfsFolder = document.getElementById('drop-nfs-folder');
-
-dropNfsFolder.addEventListener('dragover',  e => { e.preventDefault(); dropNfsFolder.classList.add('drag-sobre'); });
-dropNfsFolder.addEventListener('dragleave', () => dropNfsFolder.classList.remove('drag-sobre'));
-dropNfsFolder.addEventListener('drop', e => {
-    e.preventDefault(); dropNfsFolder.classList.remove('drag-sobre');
-    const items = e.dataTransfer.items;
-    if (items && items.length > 0) collectFilesFromDrop(items);
+dropNfsTar.addEventListener('dragover', e => {
+    e.preventDefault();
+    dropNfsTar.classList.add('drag-sobre');
 });
-
-folderInput.addEventListener('change', function() {
-    if (this.files.length > 0) compactarEnZip(Array.from(this.files));
-});
-
-async function collectFilesFromDrop(items) {
-    const files = [];
-    const promises = [];
-    for (let i = 0; i < items.length; i++) {
-        const item = items[i].webkitGetAsEntry ? items[i].webkitGetAsEntry() : null;
-        if (item) promises.push(traverseEntry(item, '', files));
-    }
-    await Promise.all(promises);
-    if (files.length > 0) compactarEnZip(files);
-}
-
-async function traverseEntry(entry, path, files) {
-    if (entry.isFile) {
-        await new Promise(resolve => {
-            entry.file(f => {
-                Object.defineProperty(f, 'relativePath', { value: path + f.name });
-                files.push(f);
-                resolve();
-            });
-        });
-    } else if (entry.isDirectory) {
-        const reader = entry.createReader();
-        await new Promise(resolve => {
-            reader.readEntries(async entries => {
-                for (const e of entries) await traverseEntry(e, path + entry.name + '/', files);
-                resolve();
-            });
-        });
-    }
-}
-
-async function compactarEnZip(files) {
-    const progressArea = document.getElementById('zip-progress-area');
-    const progBarra    = document.getElementById('zip-prog-barra');
-    const status       = document.getElementById('zip-status');
-    const dropNom      = document.getElementById('drop-nfs-folder-name');
-    const dropTxt      = document.getElementById('drop-nfs-folder-text');
-
-    progressArea.style.display = 'block';
-    dropTxt.style.display = 'none';
-    document.getElementById('btn-submit').disabled = true;
-
-    const zip = new JSZip();
-    let processed = 0;
-
-    for (const file of files) {
-        const relPath = file.relativePath || file.webkitRelativePath || file.name;
-        zip.file(relPath, file);
-        processed++;
-        const pct = Math.round((processed / files.length) * 50);
-        progBarra.style.width = pct + '%';
-        progBarra.textContent = pct + '%';
-        status.textContent = `Afegint fitxers: ${processed}/${files.length}`;
-        if (processed % 50 === 0) await new Promise(r => setTimeout(r, 0));
-    }
-
-    status.textContent = 'Generant ZIP...';
-    const blob = await zip.generateAsync({ type: 'blob' }, meta => {
-        const pct = 50 + Math.round(meta.percent / 2);
-        progBarra.style.width = pct + '%';
-        progBarra.textContent = pct + '%';
-    });
-
-    const zipFile = new File([blob], 'sistema-nfs.zip', { type: 'application/zip' });
-    const dt = new DataTransfer();
-    dt.items.add(zipFile);
-    document.getElementById('nfs_zip_input').files = dt.files;
-
-    progBarra.style.width = '100%';
-    progBarra.textContent = '100%';
-    dropNfsFolder.classList.add('fichero-ok');
-    dropNom.textContent = `✓ ${files.length} fitxers → ${fmtBytes(blob.size)}`;
-    status.textContent  = 'ZIP llest per pujar.';
-    document.getElementById('btn-submit').disabled = false;
-}
-
-// ─── Opció B: pujar ZIP ja preparat directament ─────────────────────────────
-const dropNfsZip     = document.getElementById('drop-nfs-zip');
-const zipDirectInput = document.getElementById('zip-direct-input');
-
-dropNfsZip.addEventListener('dragover',  e => { e.preventDefault(); dropNfsZip.classList.add('drag-sobre'); });
-dropNfsZip.addEventListener('dragleave', () => dropNfsZip.classList.remove('drag-sobre'));
-dropNfsZip.addEventListener('drop', e => {
-    e.preventDefault(); dropNfsZip.classList.remove('drag-sobre');
+dropNfsTar.addEventListener('dragleave', () => dropNfsTar.classList.remove('drag-sobre'));
+dropNfsTar.addEventListener('drop', e => {
+    e.preventDefault();
+    dropNfsTar.classList.remove('drag-sobre');
     const f = e.dataTransfer.files[0];
-    if (f && f.name.endsWith('.zip')) setZipDirect(f);
-    else alert('Cal seleccionar un fitxer .zip');
+    if (f && (f.name.endsWith('.tar.gz') || f.name.endsWith('.tgz'))) {
+        setTarDirect(f);
+    } else {
+        alert('Cal seleccionar un fitxer .tar.gz');
+    }
 });
 
-zipDirectInput.addEventListener('change', function() {
-    if (this.files[0]) setZipDirect(this.files[0]);
+tarDirectInput.addEventListener('change', function() {
+    if (this.files[0]) setTarDirect(this.files[0]);
 });
 
-function setZipDirect(f) {
-    // Transferir directament a l'input del formulari
+function setTarDirect(f) {
     const dt = new DataTransfer();
     dt.items.add(f);
-    document.getElementById('nfs_zip_input').files = dt.files;
+    document.getElementById('nfs_tar_input').files = dt.files;
 
-    dropNfsZip.classList.add('fichero-ok');
-    document.getElementById('drop-nfs-zip-text').style.display = 'none';
-    document.getElementById('drop-nfs-zip-name').textContent = `✓ ${f.name} (${fmtBytes(f.size)})`;
+    dropNfsTar.classList.add('fichero-ok');
+    document.getElementById('drop-nfs-tar-text').style.display = 'none';
+    document.getElementById('drop-nfs-tar-name').textContent =
+        '✓ ' + f.name + ' (' + fmtBytes(f.size) + ')';
 }
+
+// ─── Validació en submit ────────────────────────────────────────────────────
+document.getElementById('form-upload').addEventListener('submit', function(e) {
+    // ── Netejar errors anteriors ──────────────────────────────────────
+    document.querySelectorAll('.alerta-error').forEach(el => el.remove());
+
+    const isNfs = document.getElementById('bt-nfs').checked;
+    if (isNfs) {
+        const tarInput = document.getElementById('nfs_tar_input');
+        if (!tarInput.files || tarInput.files.length === 0) {
+            e.preventDefault();
+            alert('Cal seleccionar un fitxer tar.gz abans de pujar.');
+            return;
+        }
+    }
+    document.getElementById('upload-progress-area').style.display = 'block';
+    document.getElementById('btn-submit').disabled = true;
+    let pct = 0;
+    const bar = document.getElementById('prog-barra');
+    setInterval(() => {
+        if (pct < 90) {
+            pct += Math.random() * 2;
+            bar.style.width = pct + '%';
+            bar.textContent = Math.round(pct) + '%';
+        }
+    }, 500);
+});
 
 // ─── Validació AJAX de nom i etiqueta ───────────────────────────────────────
 let timerName = null, timerLabel = null;
@@ -642,26 +480,7 @@ document.getElementById('sys_label').addEventListener('input', function() {
         timerLabel = setTimeout(() => checkField('label', this.value.trim(), 'check-label'), 400);
 });
 
-// ─── Barra de progrés en submit ─────────────────────────────────────────────
-document.getElementById('form-upload').addEventListener('submit', function(e) {
-    // Per NFS verificar que el ZIP s'ha generat
-    const isNfs = document.getElementById('bt-nfs').checked;
-    if (isNfs) {
-        const zipInput = document.getElementById('nfs_zip_input');
-        if (!zipInput.files || zipInput.files.length === 0) {
-            e.preventDefault();
-            alert('Cal seleccionar una carpeta per generar el ZIP primer.');
-            return;
-        }
-    }
-    document.getElementById('upload-progress-area').style.display = 'block';
-    document.getElementById('btn-submit').disabled = true;
-    let pct = 0;
-    const bar = document.getElementById('prog-barra');
-    setInterval(() => {
-        if (pct < 90) { pct += Math.random() * 2; bar.style.width = pct + '%'; bar.textContent = Math.round(pct) + '%'; }
-    }, 500);
-});
+
 
 // ─── Utilitat ────────────────────────────────────────────────────────────────
 function fmtBytes(b) {

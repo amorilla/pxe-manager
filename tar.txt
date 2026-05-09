@@ -1,0 +1,61 @@
+
+CREA:
+cd $PXE_BASE_DIR/nfs
+tar --numeric-owner -cjf ../nfs-boot-root.tar.bz2 boot rootfs > /dev/null 2>&1
+
+EXTRAE:
+mkdir -p /ruta/a/la/carpeta
+tar --numeric-owner -xjf nfs-boot-root.tar.bz2 -C /ruta/a/la/carpeta > /dev/null 2>&1
+
+Script
+
+sudo chmod +x /usr/local/bin/script.sh
+
+sudo visudo
+apache ALL=(root) NOPASSWD: /usr/local/bin/script.sh
+
+<?php
+
+// Escapar argumentos para seguridad
+$cmd = sprintf("sudo ./script.sh %s %s", escapeshellarg($fitxer), escapeshellarg($desti));
+exec($cmd, $output, $return_var);
+if ($return_var === 0) {
+    echo "¡El comando se ejecutó con éxito!";
+} else {
+    echo "El comando falló con el código: $return_var";
+    // $output contendrá la salida de error si el comando la envió
+}
+?>
+
+#!/bin/bash
+
+set -e 
+
+# 1. Comprobar que se han pasado exactamente 2 parámetros
+if [ "$#" -ne 2 ]; then
+    echo "Uso: $0 <ruta_del_fichero> <destino>"
+    exit 1
+fi
+
+FICHERO=$1
+DESTINO=$2
+STRIP=$3
+
+# 2. Comprobar si el fichero existe y es un fichero regular (-f)
+if [ ! -f "$FICHERO" ]; then
+    echo "Error: El fichero '$FICHERO' no existe o no es un fichero regular."
+    exit 1
+fi
+
+# 3. Comprobar que el segundo parámetro contiene un DESTINO (no está vacío)
+if [ -z "$DESTINO" ]; then
+    echo "Error: El segundo parámetro (DESTINO) no puede estar vacío."
+    exit 1
+fi
+
+# EXTRAE:
+mkdir -p $DESTINO
+tar --numeric-owner -xzf $FICHERO -C $DESTINO --strip-components="$STRIP" > /dev/null 2>&1
+
+exit 0
+

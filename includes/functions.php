@@ -38,12 +38,6 @@ function tanca_bd(mysqli $dbd): void {
 }
 
 function verify_login_mysql(string $usernif, string $pas): array {
-    $ok     = true;
-    $usuari = 'Antonio Morillas';
-    return [$ok, $usuari];
-}
-
-function verify_login_mysql_ok(string $usernif, string $pas): array {
     $ok     = false;
     $usuari = '';
 
@@ -269,8 +263,7 @@ function build_pxe_entry(array $sys): string {
     $distro = $sys['distro'];
     $btype  = $sys['boot_type'] ?? 'squashfs';
     $params = $sys['boot_params'] ?? default_boot_params($distro, $name, $btype);
-    $path = '';
-    if ($btype == 'nfs') $path = '/boot';
+    $path = ($btype === 'nfs') ? '/boot' : '';
 
     return ":$name\n" .
            "kernel http://\${server_ip}/lives/$name$path/vmlinuz initrd=initrd.img $params\n" .
@@ -328,4 +321,134 @@ function get_flash(): ?array {
 }
 
 function h(string $s): string { return htmlspecialchars($s, ENT_QUOTES, 'UTF-8'); }
+
+// ─── Permisos correctes després de l'upload ───────────────────────────────
+function fix_permissions(string $dir): void {
+    if (!is_dir($dir)) return;
+
+    // Directoris: 755 (rwxr-xr-x)
+    // Fitxers:    644 (rw-r--r--)
+    $rii = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::SELF_FIRST,
+        RecursiveIteratorIterator::CATCH_GET_CHILD
+    );
+
+    chmod($dir, 0755);
+
+    foreach ($rii as $item) {
+        try {
+            if ($item->isDir()) {
+                chmod($item->getPathname(), 0755);
+            } else {
+                chmod($item->getPathname(), 0644);
+            }
+        } catch (Exception $e) {
+            // Ignorar fitxers inaccessibles
+        }
+    }
+}
+
+
+/**
+ * Analitza l'estructura d'un tar sense extreure'l.
+ *
+ * Retorna un array amb:
+ *   'ok'              => bool   — estructura vàlida
+ *   'strip'           => int    — valor per a --strip-components (0 o 1)
+ *   'has_vmlinuz'     => bool
+ *   'has_initrd'      => bool
+ *   'has_rootfs'      => bool
+ *   'initrd_name'     => string — nom real del fitxer initrd trobat
+ *   'errors'          => array  — missatges d'error si !ok
+ */
+function analyze_nfs_tar(string $tar_path): array {
+    $result = [
+        'ok'          => false,
+        'strip'       => 0,
+        'has_vmlinuz' => false,
+        'has_initrd'  => false,
+        'has_rootfs'  => false,
+        'initrd_name' => '',
+        'errors'      => [],
+    ];
+
+    // Verificació bàsica que és un tar.gz llegible (comprova capçalera)
+    $ret = 0;
+    exec('tar -tzf ' . escapeshellarg($tar_path) .
+         ' 2>/dev/null | head -1', $first, $ret);
+
+    if ($ret !== 0 || empty($first)) {
+        $result['errors'][] = 'El fitxer no és un tar.gz vàlid o està buit.';
+        return $result;
+    }
+
+    // Detectar strip: si la primera entrada no comença per boot/ ni rootfs/
+    $top = rtrim($first[0], '/');
+    $result['strip'] = (!in_array(explode('/', $top)[0], ['boot', 'rootfs'])) ? 1 : 0;
+    $prefix = $result['strip'] ? (explode('/', $top)[0] . '/') : '';
+
+    // Buscar cada fitxer per separat, parant en trobar-lo
+    // --occurrence=1 atura tar en la primera coincidència
+    $search = [
+        'vmlinuz' => $prefix . 'boot/vmlinuz',
+        'rootfs'  => $prefix . 'rootfs',
+    ];
+
+    foreach ($search as $key => $path) {
+        $found = [];
+        exec('tar -tzf ' . escapeshellarg($tar_path) .
+             ' --occurrence=1 ' . escapeshellarg($path) .
+             ' 2>/dev/null', $found);
+        $result['has_' . $key] = !empty($found);
+    }
+
+    // initrd admet qualsevol sufix: buscar amb wildcard via grep
+    $initrd_out = [];
+    exec('tar -tzf ' . escapeshellarg($tar_path) .
+         ' 2>/dev/null | grep -m1 ' .
+         escapeshellarg('^' . preg_quote($prefix) . 'boot/initr'),
+         $initrd_out);
+
+    if (!empty($initrd_out)) {
+        $result['has_initrd']  = true;
+        $result['initrd_name'] = basename(trim($initrd_out[0]));
+    }
+
+    // Errors
+    if (!$result['has_vmlinuz'])
+        $result['errors'][] = 'No s\'hi troba boot/vmlinuz.';
+    if (!$result['has_initrd'])
+        $result['errors'][] = 'No s\'hi troba boot/initr*.';
+    if (!$result['has_rootfs'])
+        $result['errors'][] = 'No s\'hi troba la carpeta rootfs/.';
+
+    $result['ok'] = empty($result['errors']);
+    return $result;
+}
+
+/**
+ * Crida l'script extern d'extracció via sudo.
+ *
+ * Retorna un array amb:
+ *   'ok'     => bool
+ *   'output' => string  — missatge de l'script
+ *   TODO  variable per al path de l'script
+ */
+function extract_nfs_tar(string $tar_path, string $dest_dir, int $strip): array {
+    $cmd = 'sudo /home/antonio/Documentos/pxe-manager/extract-tar.sh '
+         . escapeshellarg($tar_path)  . ' '
+         . escapeshellarg($dest_dir)  . ' '
+         . escapeshellarg((string)$strip)
+         . ' 2>&1';
+
+    $output = [];
+    $ret    = 0;
+    exec($cmd, $output, $ret);
+
+    return [
+        'ok'     => ($ret === 0),
+        'output' => implode("\n", $output),
+    ];
+}
 
